@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8"/>
+    <meta name="viewport" content="width=device-width,initial-scale=1"/>
+    <title>Admin — Event Booker</title>
+    <style>
+        body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,"Helvetica Neue",Arial;margin:20px;color:#111}
+        h1{font-size:20px}
+        input,button,select,textarea{font:inherit;padding:8px;border:1px solid #ddd;border-radius:6px;margin-top:6px}
+        form{margin-bottom:12px;padding:10px;border:1px solid #eee;border-radius:6px;background:#fafafa}
+        .muted{color:#666;font-size:13px}
+        .box{padding:12px;border:1px solid #eee;border-radius:6px;margin-top:8px}
+        .success{color:green}
+        .error{color:#b00}
+    </style>
+</head>
+<body>
+<h1>Admin — Event Booker</h1>
+
+<section>
+    <div style="display:flex;gap:8px;align-items:center;">
+        <label style="font-weight:600">Token (paste JWT):</label>
+        <input id="token" style="flex:1" placeholder="Bearer token or raw JWT">
+        <button id="saveToken">Save</button>
+        <button id="clearToken">Clear</button>
+    </div>
+    <div class="muted">Token stored in localStorage. All API requests will include it in Authorization header.</div>
+</section>
+
+<section style="margin-top:16px">
+    <form id="createForm">
+        <label>Title</label>
+        <input id="title" required>
+
+        <label>Event time</label>
+        <input id="eventTime" type="datetime-local" required>
+
+        <label>Capacity</label>
+        <input id="capacity" type="number" required>
+
+        <label>Booking TTL (e.g. 30m, 1h)</label>
+        <input id="bookingTTL" placeholder="Optional, defaults to 30m">
+
+        <button type="submit">Create event</button>
+    </form>
+</section>
+
+<section>
+    <h3>All Events</h3>
+    <table border="1" cellpadding="5" cellspacing="0" id="eventsTable">
+        <thead>
+        <tr><th>ID</th><th>Title</th><th>Event time</th><th>Capacity</th><th>Reserved</th></tr>
+        </thead>
+        <tbody></tbody>
+    </table>
+</section>
+
+<script>
+    const API_BASE = 'http://localhost:8082/api';
+    const TOKEN_KEY = 'event_booker_token_v1';
+
+    function loadToken() {
+        return localStorage.getItem(TOKEN_KEY) || '';
+    }
+    function saveToken(t) {
+        localStorage.setItem(TOKEN_KEY, t || '');
+    }
+    function clearToken() {
+        localStorage.removeItem(TOKEN_KEY);
+    }
+
+    document.getElementById('token').value = loadToken();
+
+    document.getElementById('saveToken').addEventListener('click', ()=>{
+        const v = document.getElementById('token').value.trim();
+        saveToken(v.startsWith('Bearer ') ? v : 'Bearer ' + v);
+        alert('Token saved');
+    });
+    document.getElementById('clearToken').addEventListener('click', ()=>{
+        clearToken();
+        document.getElementById('token').value = '';
+        alert('Token cleared');
+    });
+
+    function authHeader() {
+        const t = loadToken();
+        return t ? { 'Authorization': t } : {};
+    }
+
+    async function fetchEvents() {
+        const res = await fetch(`${API_BASE}/events`, { headers: { 'Accept': 'application/json', ...authHeader() } });
+        if (!res.ok) throw new Error('Failed to load events: ' + res.status);
+        const data = await res.json();
+        const events = data.payload ? data.payload : (data.event || data.events || []);
+        const tbody = document.querySelector('#eventsTable tbody');
+        tbody.innerHTML = '';
+        for (const ev of events) {
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+                <td>${ev.id || ''}</td>
+                <td>${ev.title || ''}</td>
+                <td>${new Date(ev.event_time || ev.EventTime).toLocaleString()}</td>
+                <td>${ev.capacity || ''}</td>
+                <td>${ev.reserved_count || ''}</td>
+            `;
+            tbody.appendChild(tr);
+        }
+    }
+
+    document.getElementById('createForm').addEventListener('submit', async (ev)=>{
+        ev.preventDefault();
+        const timeInput = document.getElementById('eventTime').value; // e.g. "2025-11-13T17:04"
+        const eventTime = timeInput ? new Date(timeInput).toISOString() : null;
+
+        const payload = {
+            title: document.getElementById('title').value.trim(),
+            event_time: eventTime,
+            capacity: parseInt(document.getElementById('capacity').value, 10)
+        };
+
+        const ttl = document.getElementById('bookingTTL').value.trim();
+        if (ttl) payload.booking_ttl = ttl;
+
+        try {
+            const res = await fetch(`${API_BASE}/events`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', ...authHeader() },
+                body: JSON.stringify(payload)
+            });
+            if (!res.ok) throw new Error(await res.text());
+            alert('Event created successfully');
+            fetchEvents();
+        } catch (err) {
+            alert('Error: ' + err.message);
+        }
+    });
+
+    fetchEvents();
+</script>
+</body>
+</html>

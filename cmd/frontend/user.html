@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8"/>
+    <meta name="viewport" content="width=device-width,initial-scale=1"/>
+    <title>User — Event Booker</title>
+    <style>
+        body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,"Helvetica Neue",Arial;margin:20px;color:#111}
+        h1{font-size:20px}
+        input,button,select,textarea{font:inherit;padding:8px;border:1px solid #ddd;border-radius:6px;margin-top:6px}
+        form{margin-bottom:12px;padding:10px;border:1px solid #eee;border-radius:6px;background:#fafafa}
+        .muted{color:#666;font-size:13px}
+        .box{padding:12px;border:1px solid #eee;border-radius:6px;margin-top:8px}
+        .success{color:green}
+        .error{color:#b00}
+    </style>
+</head>
+<body>
+<h1>User — Event Booker</h1>
+
+<section>
+    <div style="display:flex;gap:8px;align-items:center;">
+        <label style="font-weight:600">Token (paste JWT):</label>
+        <input id="token" style="flex:1" placeholder="Bearer token or raw JWT">
+        <button id="saveToken">Save</button>
+        <button id="clearToken">Clear</button>
+    </div>
+    <div class="muted">If you don't paste a token, book/confirm will return 401. Token stored in localStorage.</div>
+</section>
+
+<section style="margin-top:12px">
+    <form id="loadEventForm">
+        <label>Event ID</label>
+        <input id="eventId" placeholder="event id (e.g. 1)" required>
+        <button type="submit">Load event</button>
+    </form>
+
+    <div id="eventBox" class="box" style="display:none">
+        <div id="eventInfo"></div>
+        <div style="margin-top:8px;">
+            <button id="bookBtn">Book seat</button>
+            <button id="confirmBtn">Confirm last booking</button>
+            <div id="lastBooking" class="muted" style="margin-top:8px"></div>
+            <div id="msg" style="margin-top:8px"></div>
+        </div>
+    </div>
+</section>
+
+<!-- ====== Registration / Login Section ====== -->
+<section style="margin-top:20px">
+    <h2>User Registration / Login</h2>
+    <form id="signUpForm">
+        <label>Email</label>
+        <input name="email" type="email" required placeholder="Your email">
+        <label>Password</label>
+        <input name="password" type="password" required placeholder="Password">
+        <button type="submit">Sign Up</button>
+        <div id="signUpMsg" class="muted"></div>
+    </form>
+
+    <form id="signInForm" style="margin-top:12px">
+        <label>Email</label>
+        <input name="email" type="email" required placeholder="Your email">
+        <label>Password</label>
+        <input name="password" type="password" required placeholder="Password">
+        <button type="submit">Sign In</button>
+        <div id="signInMsg" class="muted"></div>
+    </form>
+</section>
+
+<script>
+    const API_BASE = 'http://localhost:8082/auth';
+    const API_BASE_EVENTS = 'http://localhost:8082/api';
+    const TOKEN_KEY = 'event_booker_token_v1';
+    const LAST_BOOKING_KEY = 'event_booker_last_booking';
+
+    // ===== Token helpers =====
+    function loadToken(){ return localStorage.getItem(TOKEN_KEY) || ''; }
+    function saveToken(t){ localStorage.setItem(TOKEN_KEY, t || ''); }
+    function clearToken(){ localStorage.removeItem(TOKEN_KEY); }
+    document.getElementById('token').value = loadToken();
+
+    document.getElementById('saveToken').addEventListener('click', ()=>{
+        const v = document.getElementById('token').value.trim();
+        saveToken(v.startsWith('Bearer ') ? v : 'Bearer ' + v);
+        alert('Token saved');
+    });
+    document.getElementById('clearToken').addEventListener('click', ()=>{
+        clearToken();
+        document.getElementById('token').value = '';
+        alert('Token cleared');
+    });
+
+    function authHeader(){ const t = loadToken(); return t ? { 'Authorization': t } : {}; }
+
+    // ===== Event functions =====
+    async function getEvent(id){
+        const res = await fetch(`${API_BASE_EVENTS}/events/${id}`,
+            {
+                headers: {
+                    'Accept': 'application/json',
+                    ...authHeader()
+                }
+            }
+        );
+        if(!res.ok) throw new Error('Failed to load event: ' + res.status);
+        const j = await res.json();
+        return j.payload ? j.payload : j;
+    }
+    function showEvent(ev){
+        const el = document.getElementById('eventInfo');
+        el.innerHTML = `
+<div><strong>${escapeHtml(ev.title || ev.Title || '')}</strong></div>
+<div class="muted">Time: ${new Date(ev.event_time || ev.EventTime || '').toLocaleString()}</div>
+<div>Capacity: ${ev.capacity ?? ev.Capacity ?? ''}</div>
+<div>Reserved: ${ev.reserved_count ?? ev.ReservedCount ?? ''}</div>
+`;
+        document.getElementById('eventBox').style.display = 'block';
+    }
+    function escapeHtml(s){ return String(s || '').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]); }
+
+    document.getElementById('loadEventForm').addEventListener('submit', async (ev)=>{
+        ev.preventDefault();
+        document.getElementById('msg').textContent = '';
+        const id = document.getElementById('eventId').value.trim();
+        if(!id) return alert('enter event id');
+        try{
+            const evdata = await getEvent(id);
+            showEvent(evdata);
+            const last = localStorage.getItem(LAST_BOOKING_KEY);
+            document.getElementById('lastBooking').textContent = last ? ('Last booking id: ' + last) : 'No recent booking';
+        }catch(err){
+            document.getElementById('msg').textContent = err.message;
+            document.getElementById('eventBox').style.display = 'none';
+        }
+    });
+
+    document.getElementById('bookBtn').addEventListener('click', async ()=>{
+        const id = document.getElementById('eventId').value.trim();
+        if(!id) return alert('load event first');
+        document.getElementById('msg').textContent = 'Booking...';
+        try{
+            const res = await fetch(`${API_BASE_EVENTS}/events/${id}/book`, {
+                method:'POST',
+                headers: { 'Content-Type':'application/json', ...authHeader() },
+                body: '{}'
+            });
+            if(!res.ok){ const text = await res.text(); throw new Error(`${res.status} ${text}`); }
+            const json = await res.json();
+            const booking_id = (json.payload && json.payload.booking_id) ? json.payload.booking_id : (json.booking_id || json.bookingId || json.id);
+            localStorage.setItem(LAST_BOOKING_KEY, booking_id);
+            document.getElementById('lastBooking').textContent = 'Last booking id: ' + booking_id;
+            document.getElementById('msg').textContent = 'Booked id: ' + booking_id;
+            const evdata = await getEvent(id);
+            showEvent(evdata);
+        }catch(err){ document.getElementById('msg').textContent = 'Error: ' + err.message; }
+    });
+
+    document.getElementById('confirmBtn').addEventListener('click', async ()=>{
+        const booking = localStorage.getItem(LAST_BOOKING_KEY);
+        if(!booking) return alert('No booking id saved.');
+        document.getElementById('msg').textContent = 'Confirming...';
+        try{
+            const res = await fetch(`${API_BASE_EVENTS}/events/${booking}/confirm`, {
+                method:'POST',
+                headers: { ...authHeader() }
+            });
+            if(!res.ok){ const text = await res.text(); throw new Error(`${res.status} ${text}`); }
+            document.getElementById('msg').textContent = 'Booking confirmed: ' + booking;
+        }catch(err){ document.getElementById('msg').textContent = 'Error: ' + err.message; }
+    });
+
+    // ===== Sign Up / Sign In =====
+    async function signUp(form){
+        const payload = { email: form.email.value.trim(), password: form.password.value };
+        const res = await fetch('http://localhost:8082/auth/sign-up', {
+            method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload)
+        });
+        if(!res.ok){ const text = await res.text(); throw new Error(`${res.status} ${text}`); }
+        return await res.json();
+    }
+    async function signIn(form){
+        const payload = { email: form.email.value.trim(), password: form.password.value };
+        const res = await fetch('http://localhost:8082/auth/sign-in', {
+            method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload)
+        });
+        if(!res.ok){ const text = await res.text(); throw new Error(`${res.status} ${text}`); }
+        return await res.json();
+    }
+
+    document.getElementById('signUpForm').addEventListener('submit', async ev=>{
+        ev.preventDefault();
+        const form = ev.target;
+        document.getElementById('signUpMsg').textContent = 'Signing up...';
+        try{
+            await signUp(form);
+            document.getElementById('signUpMsg').textContent = 'Signed up successfully! You can now sign in.';
+            form.reset();
+        }catch(err){ document.getElementById('signUpMsg').textContent = 'Error: ' + err.message; }
+    });
+
+    document.getElementById('signInForm').addEventListener('submit', async ev=>{
+        ev.preventDefault();
+        const form = ev.target;
+        document.getElementById('signInMsg').textContent = 'Signing in...';
+        try{
+            const data = await signIn(form);
+            const token = data.token || '';
+            if(!token) throw new Error('No token returned');
+            localStorage.setItem(TOKEN_KEY, 'Bearer ' + token);
+            document.getElementById('signInMsg').textContent = 'Signed in! Token saved.';
+            form.reset();
+            document.getElementById('token').value = 'Bearer ' + token;
+        }catch(err){ document.getElementById('signInMsg').textContent = 'Error: ' + err.message; }
+    });
+</script>
+
+</body>
+</html>
