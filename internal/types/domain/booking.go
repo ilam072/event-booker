@@ -8,9 +8,7 @@ import (
 type BookingStatus string
 
 const (
-	StatusPending   BookingStatus = "pending"
 	StatusConfirmed BookingStatus = "confirmed"
-	StatusCancelled BookingStatus = "cancelled"
 )
 
 type Booking struct {
